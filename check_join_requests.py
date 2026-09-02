@@ -74,7 +74,8 @@ def main() -> None:
 
             text = (
                 "🔔 Новая заявка на вступление\n"
-                f"Канал: {chat.get('title', chat.get('id'))}\n"
+                f"{chat.get('title', chat.get('id'))}\n"
+                f"-"
                 f"Пользователь: {display_name} (id: {user['id']})"
             )
 
@@ -94,7 +95,8 @@ def main() -> None:
 
                 text = (
                     f"🚪 Участник {action}\n"
-                    f"Канал: {chat.get('title', chat.get('id'))}\n"
+                    f"{chat.get('title', chat.get('id'))}\n"
+                    f"-"
                     f"Пользователь: {display_name} (id: {user['id']})"
                 )
 
