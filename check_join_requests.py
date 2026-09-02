@@ -1,6 +1,6 @@
 """
-Проверяет новые заявки на вступление (chat_join_request) в Telegram-канале/группе
-и присылает уведомление админу в личку.
+Проверяет новые заявки на вступление (chat_join_request) и уходы участников
+(chat_member) из Telegram-канала/группы, присылает уведомление админу в личку.
 
 Переменные окружения (задаются в секретах GitHub Actions):
   BOT_TOKEN       — токен бота от @BotFather
@@ -41,7 +41,7 @@ def main() -> None:
         params={
             "offset": offset,
             "timeout": 0,
-            "allowed_updates": '["chat_join_request"]',
+            "allowed_updates": '["chat_join_request", "chat_member"]',
         },
         timeout=30,
     )
@@ -55,23 +55,51 @@ def main() -> None:
     updates = data.get("result", [])
     max_update_id = offset - 1
 
+    # Статусы, которые считаем "активным участником"
+    ACTIVE_STATUSES = {"member", "administrator", "creator", "restricted"}
+    # Статусы, которые считаем "покинул канал"
+    LEFT_STATUSES = {"left", "kicked"}
+
     for update in updates:
         max_update_id = max(max_update_id, update["update_id"])
+        text = None
 
+        # --- Заявка на вступление ---
         req = update.get("chat_join_request")
-        if not req:
+        if req:
+            chat = req["chat"]
+            user = req["from"]
+            username = user.get("username")
+            display_name = f"@{username}" if username else user.get("first_name", "без имени")
+
+            text = (
+                "🔔 Новая заявка на вступление\n"
+                f"Канал: {chat.get('title', chat.get('id'))}\n"
+                f"Пользователь: {display_name} (id: {user['id']})"
+            )
+
+        # --- Изменение статуса участника (в т.ч. выход из канала) ---
+        member_update = update.get("chat_member")
+        if member_update:
+            old_status = member_update["old_chat_member"]["status"]
+            new_status = member_update["new_chat_member"]["status"]
+
+            if old_status in ACTIVE_STATUSES and new_status in LEFT_STATUSES:
+                chat = member_update["chat"]
+                user = member_update["new_chat_member"]["user"]
+                username = user.get("username")
+                display_name = f"@{username}" if username else user.get("first_name", "без имени")
+
+                action = "покинул(а) канал" if new_status == "left" else "был(а) удалён(а) из канала"
+
+                text = (
+                    f"🚪 Участник {action}\n"
+                    f"Канал: {chat.get('title', chat.get('id'))}\n"
+                    f"Пользователь: {display_name} (id: {user['id']})"
+                )
+
+        if not text:
             continue
-
-        chat = req["chat"]
-        user = req["from"]
-        username = user.get("username")
-        display_name = f"@{username}" if username else user.get("first_name", "без имени")
-
-        text = (
-            "🔔 Новая заявка на вступление\n"
-            f"Канал: {chat.get('title', chat.get('id'))}\n"
-            f"Пользователь: {display_name} (id: {user['id']})"
-        )
 
         send = requests.post(
             f"{API}/sendMessage",
