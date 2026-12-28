@@ -1,15 +1,3 @@
-"""
-Проверяет новые заявки на вступление (chat_join_request) и уходы участников
-(chat_member) из Telegram-канала/группы, присылает уведомление админу в личку.
-
-Переменные окружения (задаются в секретах GitHub Actions):
-  BOT_TOKEN       — токен бота от @BotFather
-  ADMIN_CHAT_ID   — твой личный chat_id (куда слать уведомления)
-
-Оффсет (какие апдейты уже обработаны) хранится в файле offset.txt
-и коммитится обратно в репозиторий workflow'ом после каждого запуска.
-"""
-
 import os
 import sys
 import requests
@@ -55,16 +43,14 @@ def main() -> None:
     updates = data.get("result", [])
     max_update_id = offset - 1
 
-    # Статусы, которые считаем "активным участником"
     ACTIVE_STATUSES = {"member", "administrator", "creator", "restricted"}
-    # Статусы, которые считаем "покинул канал"
     LEFT_STATUSES = {"left", "kicked"}
 
     for update in updates:
         max_update_id = max(max_update_id, update["update_id"])
         text = None
 
-        # --- Заявка на вступление ---
+        # --- join request ---
         req = update.get("chat_join_request")
         if req:
             chat = req["chat"]
@@ -79,7 +65,7 @@ def main() -> None:
                 f"Пользователь: {display_name} (id: {user['id']})"
             )
 
-        # --- Изменение статуса участника (в т.ч. выход из канала) ---
+        # --- leave the channel ---
         member_update = update.get("chat_member")
         if member_update:
             old_status = member_update["old_chat_member"]["status"]
