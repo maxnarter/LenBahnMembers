@@ -12,7 +12,6 @@ LEFT_STATUSES = {"left", "kicked"}
 
 
 def safe(e) -> str:
-    # убирает токен из текста ошибки (в адресе запроса он виден)
     return str(e).replace(TOKEN, "***")
 
 
@@ -89,7 +88,7 @@ def main() -> None:
             )
             if not send.ok:
                 print("Failed to send message:", send.status_code, send.text, file=sys.stderr)
-                break  # это обновление не подтверждаем: повторим при следующем запуске
+                break
         next_offset = update["update_id"] + 1
 
     if next_offset > offset:
