@@ -7,6 +7,14 @@ ADMIN_CHAT_ID = os.environ["ADMIN_CHAT_ID"]
 OFFSET_FILE = "offset.txt"
 API = f"https://api.telegram.org/bot{TOKEN}"
 
+ACTIVE_STATUSES = {"member", "administrator", "creator", "restricted"}
+LEFT_STATUSES = {"left", "kicked"}
+
+
+def safe(e) -> str:
+    # убирает токен из текста ошибки (в адресе запроса он виден)
+    return str(e).replace(TOKEN, "***")
+
 
 def get_offset() -> int:
     if os.path.exists(OFFSET_FILE):
@@ -21,6 +29,36 @@ def save_offset(offset: int) -> None:
         f.write(str(offset))
 
 
+def display(user: dict) -> str:
+    username = user.get("username")
+    return f"@{username}" if username else user.get("first_name", "без имени")
+
+
+def build_text(update: dict):
+    member_update = update.get("chat_member")
+    if not member_update:
+        return None
+
+    old_status = member_update["old_chat_member"]["status"]
+    new_status = member_update["new_chat_member"]["status"]
+    if not (old_status in ACTIVE_STATUSES and new_status in LEFT_STATUSES):
+        return None
+
+    chat = member_update["chat"]
+    user = member_update["new_chat_member"]["user"]
+    action = "покинул(а) канал" if new_status == "left" else "был(а) удалён(а) из канала"
+
+    lines = [
+        f"🚪 Участник {action}",
+        str(chat.get("title", chat.get("id"))),
+        f"Пользователь: {display(user)} (id: {user['id']})",
+    ]
+    by = member_update.get("from")
+    if new_status == "kicked" and by and by.get("id") != user["id"]:
+        lines.append(f"Удалил(а): {display(by)}")
+    return "\n".join(lines)
+
+
 def main() -> None:
     offset = get_offset()
 
@@ -29,7 +67,7 @@ def main() -> None:
         params={
             "offset": offset,
             "timeout": 0,
-            "allowed_updates": '["chat_join_request", "chat_member"]',
+            "allowed_updates": '["chat_member"]',
         },
         timeout=30,
     )
@@ -40,66 +78,27 @@ def main() -> None:
         print("Telegram API error:", data, file=sys.stderr)
         sys.exit(1)
 
-    updates = data.get("result", [])
-    max_update_id = offset - 1
-
-    ACTIVE_STATUSES = {"member", "administrator", "creator", "restricted"}
-    LEFT_STATUSES = {"left", "kicked"}
-
-    for update in updates:
-        max_update_id = max(max_update_id, update["update_id"])
-        text = None
-
-        # --- join request ---
-        req = update.get("chat_join_request")
-        if req:
-            chat = req["chat"]
-            user = req["from"]
-            username = user.get("username")
-            display_name = f"@{username}" if username else user.get("first_name", "без имени")
-
-            text = (
-                "🔔 Новая заявка на вступление\n"
-                f"{chat.get('title', chat.get('id'))}\n"
-                f"-"
-                f"Пользователь: {display_name} (id: {user['id']})"
+    next_offset = offset
+    for update in data.get("result", []):
+        text = build_text(update)
+        if text:
+            send = requests.post(
+                f"{API}/sendMessage",
+                data={"chat_id": ADMIN_CHAT_ID, "text": text},
+                timeout=30,
             )
+            if not send.ok:
+                print("Failed to send message:", send.status_code, send.text, file=sys.stderr)
+                break  # это обновление не подтверждаем: повторим при следующем запуске
+        next_offset = update["update_id"] + 1
 
-        # --- leave the channel ---
-        member_update = update.get("chat_member")
-        if member_update:
-            old_status = member_update["old_chat_member"]["status"]
-            new_status = member_update["new_chat_member"]["status"]
-
-            if old_status in ACTIVE_STATUSES and new_status in LEFT_STATUSES:
-                chat = member_update["chat"]
-                user = member_update["new_chat_member"]["user"]
-                username = user.get("username")
-                display_name = f"@{username}" if username else user.get("first_name", "без имени")
-
-                action = "покинул(а) канал" if new_status == "left" else "был(а) удалён(а) из канала"
-
-                text = (
-                    f"🚪 Участник {action}\n"
-                    f"{chat.get('title', chat.get('id'))}\n"
-                    f"-"
-                    f"Пользователь: {display_name} (id: {user['id']})"
-                )
-
-        if not text:
-            continue
-
-        send = requests.post(
-            f"{API}/sendMessage",
-            data={"chat_id": ADMIN_CHAT_ID, "text": text},
-            timeout=30,
-        )
-        if not send.ok:
-            print("Failed to send message:", send.text, file=sys.stderr)
-
-    if max_update_id >= offset:
-        save_offset(max_update_id + 1)
+    if next_offset > offset:
+        save_offset(next_offset)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        print("Ошибка:", safe(e), file=sys.stderr)
+        sys.exit(1)
